@@ -1,6 +1,22 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { burgerApiUrl } from './config.js';
+import { burgerApiUrl, mockMode } from './config.js';
+
+// Mock data for testing without external API
+const mockBurgers = [
+  { id: '1', name: 'Classic Cheeseburger', description: 'Juicy beef patty with cheese', price: 9.99 },
+  { id: '2', name: 'Bacon Deluxe', description: 'Double beef with crispy bacon', price: 12.99 },
+  { id: '3', name: 'Vegan Burger', description: 'Plant-based patty with fresh veggies', price: 10.99 },
+];
+
+const mockToppings = [
+  { id: '1', name: 'Bacon', category: 'meat', price: 1.50 },
+  { id: '2', name: 'Cheese', category: 'dairy', price: 1.00 },
+  { id: '3', name: 'Lettuce', category: 'vegetables', price: 0.50 },
+];
+
+const mockOrders: any[] = [];
+let orderIdCounter = 1;
 
 export function getMcpServer() {
   const server = new McpServer({
@@ -167,6 +183,10 @@ export function getMcpServer() {
 
 // Wraps standard fetch to include the base URL and handle errors
 async function fetchBurgerApi(url: string, options: RequestInit = {}): Promise<Record<string, any>> {
+  if (mockMode) {
+    return mockFetchBurgerApi(url, options);
+  }
+
   const fullUrl = new URL(url, burgerApiUrl).toString();
   console.error(`Fetching ${fullUrl}`);
   try {
@@ -191,6 +211,100 @@ async function fetchBurgerApi(url: string, options: RequestInit = {}): Promise<R
     console.error(`Error fetching ${fullUrl}:`, error);
     throw error;
   }
+}
+
+// Mock implementation for testing without external API
+async function mockFetchBurgerApi(url: string, options: RequestInit = {}): Promise<Record<string, any>> {
+  console.error(`Mock fetching ${url}`);
+
+  // Simulate delay
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  const path = url.replace('mock', '');
+
+  // GET /api/burgers
+  if (path === '/api/burgers') {
+    return mockBurgers;
+  }
+
+  // GET /api/burgers/:id
+  if (path.match(/^\/api\/burgers\/\d+$/)) {
+    const id = path.split('/').pop();
+    const burger = mockBurgers.find(b => b.id === id);
+    if (!burger) throw new Error(`Burger with id ${id} not found`);
+    return burger;
+  }
+
+  // GET /api/toppings
+  if (path.startsWith('/api/toppings')) {
+    const urlObj = new URL(path, 'http://localhost');
+    const category = urlObj.searchParams.get('category');
+    const filtered = category
+      ? mockToppings.filter(t => t.category === category)
+      : mockToppings;
+    return filtered;
+  }
+
+  // GET /api/toppings/:id
+  if (path.match(/^\/api\/toppings\/\d+$/)) {
+    const id = path.split('/').pop();
+    const topping = mockToppings.find(t => t.id === id);
+    if (!topping) throw new Error(`Topping with id ${id} not found`);
+    return topping;
+  }
+
+  // GET /api/toppings/categories
+  if (path === '/api/toppings/categories') {
+    const categories = [...new Set(mockToppings.map(t => t.category))];
+    return categories;
+  }
+
+  // GET /api/orders
+  if (path.startsWith('/api/orders')) {
+    const urlObj = new URL(path, 'http://localhost');
+    const userId = urlObj.searchParams.get('userId');
+    const status = urlObj.searchParams.get('status');
+    let filtered = [...mockOrders];
+    if (userId) filtered = filtered.filter(o => o.userId === userId);
+    if (status) filtered = filtered.filter(o => o.status === status);
+    return filtered;
+  }
+
+  // GET /api/orders/:id
+  if (path.match(/^\/api\/orders\/\d+$/)) {
+    const id = path.split('/').pop();
+    const order = mockOrders.find(o => o.id === id);
+    if (!order) throw new Error(`Order with id ${id} not found`);
+    return order;
+  }
+
+  // POST /api/orders
+  if (path === '/api/orders' && options.method === 'POST') {
+    const body = JSON.parse(options.body as string);
+    const order = {
+      id: String(orderIdCounter++),
+      ...body,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    mockOrders.push(order);
+    return order;
+  }
+
+  // DELETE /api/orders/:id
+  if (path.match(/^\/api\/orders\/\d+/) && options.method === 'DELETE') {
+    const urlObj = new URL(path, 'http://localhost');
+    const id = path.split('/')[3];
+    const userId = urlObj.searchParams.get('userId');
+    const orderIndex = mockOrders.findIndex(o => o.id === id);
+    if (orderIndex === -1) throw new Error(`Order with id ${id} not found`);
+    if (mockOrders[orderIndex].userId !== userId) throw new Error('Unauthorized');
+    if (mockOrders[orderIndex].status !== 'pending') throw new Error('Order cannot be cancelled');
+    mockOrders.splice(orderIndex, 1);
+    return { result: 'Order cancelled successfully' };
+  }
+
+  throw new Error(`Unknown endpoint: ${path}`);
 }
 
 // Helper to create MCP tool responses with error handling
